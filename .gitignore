@@ -1,0 +1,10 @@
+.DS_Store
+._*
+__pycache__/
+*.pyc
+.venv/
+.env
+tmp/
+out/
+skills/2d-animation/examples/one-shot/shot*.mp4
+skills/2d-animation/examples/one-shot/shot_*.png

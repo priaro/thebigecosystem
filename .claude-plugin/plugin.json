@@ -1,0 +1,8 @@
+{
+  "name": "2d-animation",
+  "version": "1.0.0",
+  "description": "Make short hand-drawn style 2D cartoon clips with voice, lip sync and sound. Works with any image tool.",
+  "author": { "name": "sanskarprajapati", "url": "https://github.com/sanskarprajapati" },
+  "repository": "https://github.com/sanskarprajapati/claude-2D-animation",
+  "license": "MIT"
+}

@@ -1,0 +1,8 @@
+{
+  "name": "2d-animation",
+  "description": "One skill: short hand-drawn style 2D cartoon clips, made with any image tool.",
+  "owner": { "name": "sanskarprajapati" },
+  "plugins": [
+    { "name": "2d-animation", "source": "./", "description": "Make short hand-drawn style 2D cartoon clips with voice, lip sync and sound." }
+  ]
+}
