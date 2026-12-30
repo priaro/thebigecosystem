@@ -96,8 +96,16 @@ def mix(out, seconds, voice=(), fx=(), bed=None, voice_level=.9, lufs=-15):
     Path(out).parent.mkdir(parents=True, exist_ok=True)
     pcm = np.repeat(total[:, None], 2, 1).astype(np.float32).tobytes()
     src, target = ["-f", "f32le", "-ac", "2", "-ar", str(SR), "-i", "-"], f"loudnorm=I={lufs}:TP=-2:LRA=11"
-    log = subprocess.run(["ffmpeg", "-hide_banner", *src, "-af", target + ":print_format=json", "-f", "null", "-"], input=pcm, check=True, capture_output=True).stderr.decode(errors="replace")
-    m = json.loads(re.findall(r"\{[^{}]*\}", log)[-1])
+
+    def measure():
+        log = subprocess.run(["ffmpeg", "-hide_banner", *src, "-af", target + ":print_format=json", "-f", "null", "-"], input=pcm, check=True, capture_output=True).stderr.decode(errors="replace")
+        return json.loads(re.findall(r"\{[^{}]*\}", log)[-1])
+    m = measure()
+    over = float(m["input_tp"]) + lufs - float(m["input_i"]) + 2      # dB by which short loud hits keep the whole clip too quiet
+    if 0 < over < 40:
+        limit = f"volume={-float(m['input_tp']):.2f}dB,alimiter=level=false:attack=2:release=60:limit={max(.07, 10 ** (-(over + 3) / 20)):.4f}"
+        pcm = subprocess.run(["ffmpeg", "-v", "error", *src, "-af", limit, "-f", "f32le", "-ac", "2", "-ar", str(SR), "-"], input=pcm, check=True, capture_output=True).stdout
+        m = measure()
     seen = f":measured_I={m['input_i']}:measured_TP={m['input_tp']}:measured_LRA={m['input_lra']}:measured_thresh={m['input_thresh']}:offset={m['target_offset']}:linear=true"
     subprocess.run(["ffmpeg", "-v", "error", "-y", *src, "-af", target + seen, "-ar", str(SR), str(out)], input=pcm, check=True)
     return out

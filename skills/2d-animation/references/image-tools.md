@@ -28,3 +28,8 @@ If the tool has no edit function, give the first picture *and* the sheet as refe
 - Keep the prompt and the id of every picture in a small log. You will need them to fix a pose later.
 - A failed call may still have been billed. Check before you send it again.
 - Models or services that are blocked in a region stay blocked: pick another tool, do not work around it.
+
+## Two things most tools cannot do
+
+- **An exact green.** They return a green near `#00FF00`. `t.load(path, key="#00FF00")` measures it, so any flat green works. Never green clothes on green: use blue `#0000FF` as background and as key.
+- **A very wide set** for a camera that follows a walk. Make one 16:9 set seen straight from the side, with level lines, and use `t.wide(path)`: the picture, its mirror image, the picture again.

@@ -2,12 +2,15 @@
 Run it from your project folder: every picture path is relative to that folder (or to the TOON_ROOT variable).
 Images are float32 premultiplied RGBA, 0..1, in a 1920x1080 frame unless scaled."""
 import hashlib, json, os, subprocess, sys
+from concurrent.futures import ThreadPoolExecutor
+from threading import get_ident
 from functools import lru_cache
 from pathlib import Path
 import cv2, numpy as np
 R = Path(os.environ.get("TOON_ROOT", ".")).resolve()
 ASSETS = Path(__file__).resolve().parent.parent / "assets"
 W, H, FPS = 1920, 1080, 24
+THREADS = min(4, os.cpu_count() or 1)
 hexc = lambda h: np.array([int(h[i:i + 2], 16) for i in (1, 3, 5)], np.float32)
 # Flat colours that drawings snap to. Add your own: t.PAL += ["#12AB34"]
 PAL = ["#FFFFFF", "#000000", "#D8402C", "#241C22", "#4A4A55", "#E1E0E9", "#C4C4D8", "#8484B0", "#686898", "#50547C", "#3C3C5C",
@@ -31,22 +34,57 @@ def _snap(rgb, extra=()):
         out = np.where(m[..., None], f * (1 - w) + tgt * w, out); best = np.minimum(best, d)
     return np.clip(out, 0, 255)
 
+def _unkey(im, key):
+    """Cut out a flat green, blue or red background. Image tools never give the exact colour, so it is measured in the upper corners.
+    Its light on the edges of the drawing is taken away."""
+    ch = int(np.argmax(key)); rest = [n for n in range(3) if n != ch]
+    k = np.median(np.vstack([im[:40, :40, :3].reshape(-1, 3), im[:40, -40:, :3].reshape(-1, 3)]), axis=0); full = k[ch] - k[rest].max()
+    if full < 60: raise ValueError(f"the upper corners of the drawing are not the key colour but {k.round()}: is the background really flat?")
+    a = np.clip((1 - ((im[..., ch] - im[..., rest].max(-1)) - .12 * full) / (.72 * full) - .06) / .94, 0, 1)[..., None]
+    col = np.where(a > 0, (im[..., :3] - k * (1 - a)) / np.maximum(a, .05), 0).clip(0, 255); edge = cv2.dilate((a[..., 0] < 1).astype(np.uint8), np.ones((5, 5), np.uint8)) > 0
+    col[..., ch] = np.where(edge, np.minimum(col[..., ch], col[..., rest].max(-1)), col[..., ch]); return a.astype(np.float32), np.dstack([col, im[..., 3:]]).astype(np.float32)
+
+# Faint shade on flat areas becomes hard blotches. FLATTEN["#2F8F83"] = .62: broad areas from 62 % brightness up become that one colour.
+FLATTEN = {}
+def _flatten(rgb):
+    out = rgb.copy(); brush = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (11, 11))
+    for col, low in FLATTEN.items():
+        c = hexc(col); k = np.clip((rgb @ c) / (c @ c), 0, 1.15); m = ((k > low) & (np.linalg.norm(rgb - k[..., None] * c, axis=-1) < 26)).astype(np.uint8)
+        out[cv2.morphologyEx(m, cv2.MORPH_OPEN, brush) > 0] = c
+    return out
+
 @lru_cache(maxsize=80)
 def load(path, extra=(), key=None):
-    """Drawing -> 1920x1080 premultiplied RGBA. Cached on disk. key='#00FF00' cuts a flat colour out."""
-    p = R / path; c = R / "tmp/cache" / (hashlib.sha1(repr((str(p), extra, key, PAL)).encode()).hexdigest()[:16] + ".npy"); c.parent.mkdir(exist_ok=True, parents=True)
+    """Drawing -> 1920x1080 premultiplied RGBA. Cached on disk. key='#00FF00' cuts a flat background out."""
+    p = R / path; c = R / "tmp/cache" / (hashlib.sha1(repr((2, str(p), extra, key, PAL, sorted(FLATTEN.items()))).encode()).hexdigest()[:16] + ".npy"); c.parent.mkdir(exist_ok=True, parents=True)
     if c.exists() and c.stat().st_mtime > p.stat().st_mtime: return np.load(c).astype(np.float32) / 255
     raw = cv2.imread(str(p), cv2.IMREAD_UNCHANGED)
     if raw is None: raise FileNotFoundError(f"cannot read the drawing {p}")
     if raw.dtype != np.uint8: raw = (raw / 257).astype(np.uint8)
     im = cv2.cvtColor(raw, cv2.COLOR_GRAY2RGBA if raw.ndim == 2 else cv2.COLOR_BGRA2RGBA if raw.shape[2] == 4 else cv2.COLOR_BGR2RGBA).astype(np.float32)
     a = im[..., 3:] / 255
-    if key: a = np.clip((np.linalg.norm(im[..., :3] - hexc(key), axis=-1, keepdims=True) - 60) / 80, 0, 1)
-    rgb = _snap(im[..., :3] * a + 255 * (1 - a), extra); rgb = np.clip(rgb - 255 * (1 - a), 0, 255)
+    if key: a, im = _unkey(im, hexc(key))
+    rgb = _flatten(_snap(im[..., :3] * a + 255 * (1 - a), extra)); rgb = np.clip(rgb - 255 * (1 - a), 0, 255)
     o = np.dstack([rgb, a * 255]); s = max(W / o.shape[1], H / o.shape[0])
     o = cv2.resize(o, (round(o.shape[1] * s), round(o.shape[0] * s)), interpolation=cv2.INTER_AREA if s < 1 else cv2.INTER_CUBIC)
     y, x = (o.shape[0] - H) // 2, (o.shape[1] - W) // 2; o = np.clip(o[y:y + H, x:x + W], 0, 255)
-    np.save(c, np.round(o).astype(np.uint8)); return o.astype(np.float32) / 255
+    tmp = c.with_name(f"{c.stem}_{os.getpid()}_{get_ident()}.npy"); np.save(tmp, np.round(o).astype(np.uint8)); os.replace(tmp, c)      # whole file at once: several threads load
+    return np.round(o).astype(np.float32) / 255
+
+@lru_cache(maxsize=8)
+def load_wide(path):
+    """A set that is wider than the screen, for a camera that follows a walk. Its height becomes 1080."""
+    im = cv2.imread(str(R / path))
+    if im is None: raise FileNotFoundError(f"cannot read the drawing {R / path}")
+    s = H / im.shape[0]; im = cv2.resize(im, (round(im.shape[1] * s), H), interpolation=cv2.INTER_AREA if s < 1 else cv2.INTER_CUBIC)
+    if im.shape[1] < W: raise ValueError(f"{path} is narrower than the screen, use load()")
+    return np.dstack([im[..., ::-1] / 255, np.ones(im.shape[:2])]).astype(np.float32)
+def wide(path):
+    """No image tool for wide sets? Takes one 16:9 set seen straight from the side and joins it with its mirror image: three screens wide."""
+    im = load(path); return np.concatenate([im, im[:, ::-1], im], 1)
+def pan(wide, x):
+    """The part of a wide set that the camera sees, x = its left edge."""
+    x = int(round(np.clip(x, 0, wide.shape[1] - W))); return wide[:, x:x + W]
 
 def flat(col): c = hexc(col) / 255; o = np.ones((H, W, 4), np.float32); o[..., :3] = c; return o
 def over(b, f, op=1.0): return f * op + b * (1 - f[..., 3:] * op)
@@ -75,7 +113,7 @@ def bend(im, pins):
 
 def settle(i, amp=1.0, f=0.42, damp=0.72):
     """Damped swing for the i-th DRAWING after a landing: 1, -.., +.., 0. Use on twos."""
-    return amp * damp ** i * np.cos(i * np.pi * f * 2) if i < 9 else 0.0
+    return amp * damp ** i * np.cos(i * np.pi * f * 2) if 0 <= i < 9 else 0.0
 def ease(t): t = np.clip(t, 0, 1); return t * t * (3 - 2 * t)
 def eout(t, p=3): return 1 - (1 - np.clip(t, 0, 1)) ** p
 
@@ -136,27 +174,31 @@ def find_eyes(im):
 
 def find_mouth(im, eyes=None):
     """The drawn mouth: (x, y, w, h, mask). Ink in the face below the eyes that touches no other line. Check by eye."""
-    e = sorted(eyes or find_eyes(im))[:2]
+    e = sorted(sorted(eyes or find_eyes(im), key=lambda q: -q[2] * q[3])[:2])          # the two biggest ovals
     if len(e) < 2: return None
     (x0, y0, _, ry, *_), (x1, y1, *_) = e; gap = x1 - x0; cx, ey = (x0 + x1) / 2, (y0 + y1) / 2
     ink = ((im[..., :3].max(-1) < .45) & (im[..., 3] > .9)).astype(np.uint8); n, lab, st, ce = cv2.connectedComponentsWithStats(ink)
-    ids = [i for i in range(1, n) if st[i][4] > 60 and abs(ce[i][0] - cx) < gap * .8 and ey + ry * 1.05 < ce[i][1] < ey + gap * 1.5 and st[i][2] < gap * 1.5 and st[i][3] < gap * 1.2]
+    ids = [i for i in range(1, n) if st[i][4] > 60 and abs(ce[i][0] - cx) < gap * .7 and max(ey + ry * 1.05, ey + gap * .3) < ce[i][1] < ey + gap * 1.5 and st[i][2] < gap * 1.5 and st[i][3] < gap * 1.2 and st[i][2] > .8 * st[i][3]]
     if not ids: return None
+    ids = [max(ids, key=lambda i: st[i][2])]                  # the widest: a nose, a chin line or a wrinkle is smaller
+    x, y, w, h = st[ids[0]][:4]; ids += [i for i in range(1, n) if i != ids[0] and x <= ce[i][0] <= x + w and y - 4 <= ce[i][1] <= y + h + 4]      # with its teeth and tongue
     m = np.isin(lab, ids).astype(np.uint8); x, y, w, h = cv2.boundingRect(m); cs, _ = cv2.findContours(m, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_NONE); cv2.drawContours(m, cs, -1, 1, -1)
     return x + w / 2, y + h / 2, w, h, cv2.dilate(m, np.ones((9, 9), np.uint8))
 
 @lru_cache(maxsize=60)
-def bare(path, skin="#FFFFFF", key=None):
+def bare(path, skin="#FFFFFF", key=None, eyes=None):
     """Drawing without its mouth, plus the mouth place: (image, (x, y, w, h)). For lip sync."""
-    im = load(path, key=key); f = find_mouth(im)
+    im = load(path, key=key); f = find_mouth(im, eyes)
     if f is None: raise ValueError(f"no mouth found in {path}, use patch() by hand")
     a = cv2.GaussianBlur(f[4].astype(np.float32), (0, 0), 1)[..., None]
     return over(im, np.dstack([np.ones((H, W, 3), np.float32) * hexc(skin) / 255 * a, a])), f[:4]
 
-def talk(path, name, size=.5, rot=0, dx=0, dy=0, skin="#FFFFFF", key=None, **k):
-    """The drawing with lip-sync mouth `name`. 'rest' keeps the mouth that was drawn."""
+def talk(path, name, size=.5, rot=0, dx=0, dy=0, skin="#FFFFFF", key=None, eyes=None, **k):
+    """The drawing with lip-sync mouth `name`. 'rest' keeps the mouth that was drawn.
+    eyes=((x, y, rx, ry), (x, y, rx, ry)) when they are not plain open ovals (half shut, wide)."""
     if name == "rest": return load(path, key=key)
-    im, (x, y, w, h) = bare(path, skin, key); return put_mouth(im, name, x + dx, y + dy, size, rot, skin=skin, **k)
+    eyes = tuple(map(tuple, eyes)) if eyes is not None else None
+    im, (x, y, w, h) = bare(path, skin, key, eyes); return put_mouth(im, name, x + dx, y + dy, size, rot, skin=skin, **k)
 
 # ---------- camera, output ----------
 def camera(im, cx=W / 2, cy=H / 2, z=1.0, rot=0):
@@ -178,10 +220,17 @@ def render(shot, frames, out, audio=None, only=None):
     if only is not None:
         for f in only: cv2.imwrite(str(out.with_name(f"{out.stem}_{f:04d}.png")), to8(shot(f))[..., ::-1])
         return
+    part = out.with_name(f"{out.stem}.part{out.suffix}")                # an old good clip is replaced only by a whole new one
     c = ["ffmpeg", "-v", "error", "-y", "-f", "rawvideo", "-pix_fmt", "rgb24", "-s", f"{W}x{H}", "-r", str(FPS), "-i", "-"] + (["-i", str(audio)] if audio else [])
     c += ["-vf", "scale=out_color_matrix=bt709:out_range=tv,format=yuv420p", "-c:v", "libx264", "-crf", "14", "-preset", "medium", "-colorspace", "bt709", "-color_primaries", "bt709", "-color_trc", "bt709"]
-    c += (["-c:a", "aac", "-b:a", "192k", "-ar", "48000", "-t", f"{frames / FPS:.4f}"] if audio else []) + ["-movflags", "+faststart", str(out)]
+    c += (["-c:a", "aac", "-b:a", "192k", "-ar", "48000", "-t", f"{frames / FPS:.4f}"] if audio else []) + ["-movflags", "+faststart", str(part)]
     p = subprocess.Popen(c, stdin=subprocess.PIPE)
-    for f in range(frames): p.stdin.write(to8(shot(f)).tobytes())
-    p.stdin.close()
-    if p.wait(): sys.exit("ffmpeg failed")
+    try:
+        with ThreadPoolExecutor(THREADS) as pool:                # several frames at once, one second of film in memory at most
+            for a in range(0, frames, 24):
+                for pic in pool.map(lambda f: to8(shot(f)), range(a, min(a + 24, frames))): p.stdin.write(pic.tobytes())
+        p.stdin.close()
+    except BrokenPipeError: p.wait(); part.unlink(missing_ok=True); sys.exit("ffmpeg stopped, see its message above")
+    except BaseException: p.kill(); p.wait(); part.unlink(missing_ok=True); raise
+    if p.wait(): part.unlink(missing_ok=True); sys.exit("ffmpeg failed")
+    os.replace(part, out)

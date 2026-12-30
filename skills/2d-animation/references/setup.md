@@ -30,3 +30,11 @@ mkdir -p ~/.cache/whisper && curl -L -o ~/.cache/whisper/ggml-small.en.bin https
 Without it, use `lips.py LINE.wav LINE.json --text "the spoken words"`. `--text` always wins over whisper. For another language, use `--text` in Latin letters.
 
 Other places for the models: set `KOKORO_DIR` (folder) and `WHISPER_MODEL` (file). Ask the user before you download models.
+
+**An older voice** from any young one:
+
+```bash
+ffmpeg -i line.wav -af "asetrate=48000*1.12,aresample=48000,atempo=1/1.05,vibrato=f=6.5:d=0.25" old.wav
+```
+
+(48000 = the sample rate of the file.)

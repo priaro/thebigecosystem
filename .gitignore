@@ -6,5 +6,5 @@ __pycache__/
 .env
 tmp/
 out/
-skills/2d-animation/examples/one-shot/shot*.mp4
-skills/2d-animation/examples/one-shot/shot_*.png
+skills/2d-animation/examples/*/shot*.mp4
+skills/2d-animation/examples/*/shot_*.png

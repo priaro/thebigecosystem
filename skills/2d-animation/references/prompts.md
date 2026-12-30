@@ -30,6 +30,22 @@ For talking poses ask for a **small closed mouth**: the engine replaces it with 
 
 > SAME camera, SAME position in the frame, SAME size, SAME black line thickness. Everything not mentioned stays exactly where it is. Only this changes: WHAT CHANGES. STYLE BLOCK.
 
+## Extreme pose (every big reaction and every action)
+
+Image models draw polite, stiff poses. Ask for the spine, the weight and the silhouette, one after the other:
+
+> SAME character, SAME size, SAME line thickness, SAME camera. NEW POSE, very exaggerated like a cartoon key drawing: LINE OF THE SPINE (one long C-curve bent backwards). WEIGHT (on the toes, about to fall). ARMS AND HANDS. HEAD (pulled in between the shoulders). FACE: EYES, BROWS, MOUTH. Clear outline: arms and legs away from the body. Full normal colours, face and hands SKIN COLOUR. STYLE BLOCK.
+
+If it comes back stiff, use the stiff one as the reference and write: "Same picture, but push the pose twice as far: ...". Two tries are normal. Then ask yourself: does the outline alone tell the action? Describe only the body: "a door slams" makes the tool draw a door. If parts come back in the wrong colour: "Right pose, wrong colours. Keep pose, position, size. Colour it like the second picture." Whole figures for actions: on flat pure green #00FF00, nothing cut off.
+
+## Squashed by a hit
+
+> SAME character in the moment he is hit from ABOVE: head pressed flat and wide, neck gone, shoulders up at the ears, eyes pressed shut like > <, small wavy mouth. One drawing, same position, same camera. STYLE BLOCK.
+
+## When he holds something
+
+Edits like to double it. Say where it is now and that nothing is left in the old place, and count the props in every picture. Use a second reference only for colours or for an in-between, never to take one part from it.
+
 ## In-between
 
 > The first picture is the start, the second is the end of one movement. Draw the drawing exactly halfway: DESCRIBE THE ARM, HEAD AND BODY HALFWAY. Same camera, size and line thickness. STYLE BLOCK.

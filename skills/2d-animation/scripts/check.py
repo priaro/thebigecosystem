@@ -17,6 +17,8 @@ d, rows = float(info["format"]["duration"]), []
 rows.append(("picture", f"{v.get('width')}x{v.get('height')} {v.get('r_frame_rate')} {v.get('codec_name')} {v.get('pix_fmt')}",
              (v.get("width"), v.get("height"), v.get("r_frame_rate"), v.get("codec_name"), v.get("pix_fmt")) == (1920, 1080, "24/1", "h264", "yuv420p")))
 rows.append(("length", f"{d:.2f} s", o.min <= d <= o.max))
+seen = int(v.get("nb_frames") or 0)
+rows.append(("frames", f"{seen} for {d:.2f} s (a broken render has fewer)", abs(seen / 24 - d) < .15))
 rows.append(("sound", s.get("codec_name", "none"), s.get("codec_name") == "aac"))
 if s:
     log = subprocess.run(["ffmpeg", "-nostats", "-i", o.video, "-af", "ebur128=peak=true,silencedetect=n=-70dB:d=0.25", "-f", "null", "-"], capture_output=True, text=True, errors="replace").stderr
